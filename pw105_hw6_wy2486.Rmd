@@ -1,0 +1,110 @@
+---
+title: "P8105 Homework 6"
+author: "Wenda Yoanda"
+output: github_document
+---
+
+```{r setup, include=FALSE}
+library(tidyverse)
+library(modelr)
+library(p8105.datasets)
+
+set.seed(1)
+```
+
+# Problem 1
+
+## Load and clean homicide data
+
+```{r}
+homicide_df = 
+  read_csv("data/homicide-data.csv", na = c("", "NA", "Unknown")) |> 
+  mutate(
+    city_state = str_c(city, state, sep = ", "),
+    resolved = as.numeric(disposition == "Closed by arrest"),
+    victim_age = as.numeric(victim_age)) |> 
+  filter(
+    !city_state %in% c("Dallas, TX", "Phoenix, AZ",
+                      "Kansas City, MO", "Tulsa, AL"),
+    victim_race %in% c("White", "Black"),
+    victim_sex %in% c("Male", "Female")) |> 
+  mutate(
+    victim_race = fct_relevel(victim_race, "White"),
+    victim_sex = fct_relevel(victim_sex, "Female")) |> 
+  select(city_state, resolved, victim_age, victim_race, victim_sex) |> 
+  drop_na()
+```
+
+## Logistic regression for Baltimore
+
+```{r}
+baltimore_df = 
+  homicide_df |> 
+  filter(city_state == "Baltimore, MD")
+
+fit_logistic = 
+  baltimore_df |> 
+  glm(resolved ~ victim_age + victim_race + victim_sex,
+      data = _, family = binomial())
+```
+
+## Adjusted odds ratio and confidence interval
+
+```{r}
+fit_logistic |> 
+  broom::tidy(conf.int = TRUE) |> 
+  mutate(
+    OR = exp(estimate),
+    CI_lower = exp(conf.low),
+    CI_upper = exp(conf.high)) |> 
+  filter(term == "victim_sexMale") |> 
+  select(term, OR, CI_lower, CI_upper) |> 
+  knitr::kable(digits = 3)
+```
+In Baltimore, after adjusting for victim age and race, the odds of homicide resolution among male victims were 0.426 times those among female victims (95% CI: 0.324–0.558). This indicates that male victims had 57.4% lower odds of homicide resolution compared to female victims. The association is statistically significant because the 95% confidence interval does not include the null value of 1.
+
+## Logistic regression for each city
+
+```{r}
+city_results =
+  homicide_df |> 
+  nest(data = -city_state) |> 
+  mutate(
+    models = map(data, \(df) glm(
+      resolved ~ victim_age + victim_race + victim_sex,
+      data = df, family = binomial())),
+    results = map(models, \(mod) broom::tidy(
+      mod, conf.int = TRUE))) |> 
+  select(-data, -models) |> 
+  unnest(results) |> 
+  mutate(
+    OR = exp(estimate),
+    CI_lower = exp(conf.low),
+    CI_upper = exp(conf.high)) |> 
+  filter(term == "victim_sexMale") |> 
+  select(city_state, OR, CI_lower, CI_upper)
+```
+
+```{r}
+city_results |> 
+  knitr::kable(digits = 3)
+```
+
+## Plot estimated odds ratios and confidence intervals
+
+```{r, fig.width=10, fig.height=6}
+city_results |> 
+  mutate(city_state = fct_reorder(city_state, OR)) |> 
+  ggplot(aes(x = city_state, y = OR)) + 
+  geom_point() +
+  geom_errorbar(
+    aes(ymin = CI_lower, ymax = CI_upper),
+    width = 0.2) +
+  geom_hline(yintercept = 1, linetype = "dashed") +
+  labs(
+    title = "Adjusted odds ratios of homicide resolution by city",
+    x = "City",
+    y = "Adjusted odds ratio (95% CI)") +
+  theme(axis.text.x = element_text(angle = 80, hjust = 1))
+```
+The plot shows that most cities have estimated adjusted odds ratios below 1, suggesting that homicides involving male victims generally have lower odds of being resolved than those involving female victims, after adjusting for victim age and race. New York has the lowest estimated odds ratio, while Albuquerque has the highest. Several cities have confidence intervals entirely below 1, indicating statistically significant associations. However, some cities have confidence intervals that include 1, suggesting insufficient evidence of a difference in the odds of homicide resolution between male and female victims. The varying widths of the confidence intervals also indicate differences in the precision of estimates across cities.
