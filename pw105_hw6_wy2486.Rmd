@@ -221,3 +221,179 @@ The bootstrap distribution of \(R^2\) is approximately bell-shaped with a slight
 
 The bootstrap distribution of the product of the regression coefficients is also approximately bell-shaped with a slight left skew and is centered around −0.0058. The 95% bootstrap confidence interval for the coefficient product is (−0.0082, −0.0038). Since the confidence interval does not include zero and is entirely negative, the results suggest that the two regression coefficients have opposite signs.
 
+# Problem 3
+
+## Load and clean birthweight data
+
+```{r}
+birthweight_df =
+  read_csv("data/birthweight.csv") |> 
+  mutate(
+    babysex = factor(
+      babysex,
+      levels = c(1, 2),
+      labels = c("Male", "Female")),
+    frace = factor(
+      frace,
+      levels = c(1, 2, 3, 4, 8, 9),
+      labels = c("White", "Black", "Asian",
+                 "Puerto Rican", "Other", "Unknown")),
+    mrace = factor(
+      mrace,
+      levels = c(1, 2, 3, 4, 8),
+      labels = c("White", "Black", "Asian",
+                 "Puerto Rican", "Other")),
+    malform = factor(
+      malform,
+      levels = c(0, 1),
+      labels = c("Absent", "Present")))
+```
+
+## Check for missing data
+
+```{r}
+birthweight_df |> 
+  summarize(
+    across(everything(), \(x) sum(is.na(x)))) |> 
+  knitr::kable()
+```
+The birthweight dataset contains 4,342 observations and 20 variables, with no missing values identified. Therefore, no observations were excluded due to missing data.
+
+## Prepare data for regression analysis
+
+```{r}
+birthweight_analysis =
+  birthweight_df |> 
+  select(bwt, bhead, blength, gaweeks,
+         babysex, wtgain, smoken) |> 
+  drop_na()
+```
+
+## Proposed regression model
+
+The proposed regression model is based on hypothesized associations between birthweight and infant and maternal characteristics. Head circumference and birth length are included as measures of infant size. Gestational age and infant sex are included to account for differences in fetal  development. Maternal weight gain and smoking during pregnancy are included because of their potential associations with birthweight.
+
+```{r}
+proposed_mod =
+  lm(bwt ~ bhead + blength + gaweeks + 
+       babysex + wtgain + smoken,
+     data = birthweight_analysis)
+```
+
+```{r}
+proposed_mod |> 
+  broom::tidy() |> 
+  knitr::kable(digits = 3)
+```
+
+```{r}
+proposed_mod |> 
+  broom::glance()
+```
+The proposed regression model has an $R^2$ of 0.6951 and an  adjusted $R^2$ of 0.6947, indicating that approximately 69.5%  of the variation in birthweight is explained by the predictors included in the model.
+
+All six predictors are statistically significant at the 0.05  significance level. Head circumference, birth length, gestational  age, female infant sex, and maternal weight gain are positively  associated with birthweight, while smoking during pregnancy is negatively associated with birthweight, holding all other predictors constant.
+
+## Plot residuals against fitted values
+
+```{r}
+birthweight_analysis |> 
+  add_predictions(proposed_mod) |> 
+  add_residuals(proposed_mod) |> 
+  ggplot(aes(x = pred, y = resid)) +
+  geom_point(alpha = 0.5) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  labs(
+    title = "Residuals versus fitted values",
+    x = "Fitted birthweight (grams)",
+    y = "Residuals (grams)")
+```
+
+The residual plot shows that most residuals are distributed around zero, particularly for fitted birthweights between 2,500 and 3,800 grams. However, several large positive residuals are observed at lower fitted values, suggesting that the model tends to underestimate birthweight for some observations.
+
+The spread of the residuals is not entirely constant across the fitted values, and some fitted birthweights are negative. These patterns suggest potential limitations in the linear model, particularly when predicting very low birthweights.
+
+## Comparison models
+
+```{r}
+main_mod =
+  lm(bwt ~ blength + gaweeks, 
+     data = birthweight_analysis)
+
+interaction_mod =
+  lm(bwt ~ bhead * blength * babysex, 
+     data = birthweight_analysis)
+```
+
+## Cross-validation
+
+```{r}
+cv_df =
+  crossv_mc(birthweight_analysis, 100) |> 
+  mutate(
+    train = map(train, as_tibble),
+    test = map(test, as_tibble))
+```
+
+## Fit models and calculate prediction errors
+
+```{r}
+cv_df =
+  cv_df |> 
+  mutate(
+    proposed_mod = map(train, \(df) lm(
+      bwt ~ bhead + blength + gaweeks +
+        babysex + wtgain + smoken,
+      data = df)),
+    main_mod = map(train, \(df) lm(
+      bwt ~ blength + gaweeks,
+      data = df)),
+    interaction_mod = map(train, \(df) lm(
+      bwt ~ bhead * blength * babysex,
+      data = df))) |> 
+  mutate(
+    rmse_proposed = map2_dbl(proposed_mod, test, rmse),
+    rmse_main = map2_dbl(main_mod, test, rmse),
+    rmse_interaction = map2_dbl(interaction_mod, test, rmse))
+```
+
+## Plot cross-validated prediction errors
+
+```{r}
+cv_df |> 
+  select(starts_with("rmse")) |> 
+  pivot_longer(
+    everything(),
+    names_to = "model",
+    values_to = "rmse",
+    names_prefix = "rmse_") |> 
+  mutate(model = fct_inorder(model)) |> 
+  ggplot(aes(x = model, y = rmse)) +
+  geom_violin() +
+  labs(
+    title = "Cross-validated prediction error",
+    x = "Model",
+    y = "RMSE (grams)")
+```
+
+## Compare mean RMSE
+
+```{r}
+cv_df |> 
+  select(starts_with("rmse")) |> 
+  pivot_longer(
+    everything(),
+    names_to = "model",
+    values_to = "rmse",
+    names_prefix = "rmse_") |> 
+  group_by(model) |> 
+  summarize(mean_rmse = mean(rmse)) |> 
+  knitr::kable(digits = 3)
+```
+
+## Interpretation
+The cross-validation results show that the proposed model has the lowest mean RMSE (283.061 grams), followed by the interaction model (288.961 grams) and the main effects model (332.889 grams).
+
+The violin plot shows that the proposed model and the interaction  model have relatively similar RMSE distributions, although the proposed model has slightly lower prediction errors. The main effects model has considerably higher RMSE values, suggesting poorer predictive performance.
+
+Based on the cross-validation results, the proposed model is preferred among the three models because it has the lowest mean prediction error while incorporating relevant infant and maternal characteristics.
