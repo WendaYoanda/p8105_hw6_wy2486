@@ -108,3 +108,116 @@ city_results |>
   theme(axis.text.x = element_text(angle = 80, hjust = 1))
 ```
 The plot shows that most cities have estimated adjusted odds ratios below 1, suggesting that homicides involving male victims generally have lower odds of being resolved than those involving female victims, after adjusting for victim age and race. New York has the lowest estimated odds ratio, while Albuquerque has the highest. Several cities have confidence intervals entirely below 1, indicating statistically significant associations. However, some cities have confidence intervals that include 1, suggesting insufficient evidence of a difference in the odds of homicide resolution between male and female victims. The varying widths of the confidence intervals also indicate differences in the precision of estimates across cities.
+
+
+
+# Problem 2
+
+## Load and clean weather data
+
+```{r}
+data("weather_df")
+
+weather_df =
+  weather_df |> 
+  select(tmax, tmin, prcp) |> 
+  drop_na()
+```
+
+## Generate 5000 bootstrap samples
+
+```{r}
+boot_straps =
+  weather_df |> 
+  modelr::bootstrap(n = 5000)
+```
+
+## Fit linear regression models
+
+```{r}
+bootstrap_results =
+  boot_straps |> 
+  mutate(
+    models = map(strap, \(df) lm(
+      tmax ~ tmin + prcp, data = df)),
+    results = map(models, broom::tidy),
+    model_fit = map(models, broom::glance))
+```
+
+## Extract R-squared estimates
+
+```{r}
+bootstrap_r2 =
+  bootstrap_results |> 
+  select(.id, model_fit) |> 
+  unnest(model_fit) |> 
+  select(.id, r.squared)
+```
+
+## Calculate the product of regression coefficients
+
+```{r}
+bootstrap_beta =
+  bootstrap_results |> 
+  select(.id, results) |> 
+  unnest(results) |> 
+  select(.id, term, estimate) |> 
+  pivot_wider(
+    names_from = term,
+    values_from = estimate) |> 
+  mutate(beta_product = tmin * prcp) |> 
+  select(.id, beta_product)
+```
+
+## Plot the distribution of R-squared
+
+```{r}
+bootstrap_r2 |> 
+  ggplot(aes(x = r.squared)) +
+  geom_density() +
+  labs(
+    title = "Bootstrap distribution of R-squared",
+    x = "R-squared",
+    y = "Density")
+```
+
+## Plot the distribution of coefficient products
+
+```{r}
+bootstrap_beta |> 
+  ggplot(aes(x = beta_product)) +
+  geom_density() +
+  labs(
+    title = "Bootstrap distribution of coefficient products",
+    x = "Product of regression coefficients",
+    y = "Density")
+```
+
+## 95% confidence interval for R-squared
+
+```{r}
+bootstrap_r2 |> 
+  summarize(
+    ci_lower = quantile(r.squared, 0.025),
+    ci_upper = quantile(r.squared, 0.975)) |> 
+  knitr::kable(digits = 4)
+```
+
+## 95% confidence interval for coefficient products
+
+```{r}
+bootstrap_beta |> 
+  summarize(
+    ci_lower = quantile(beta_product, 0.025),
+    ci_upper = quantile(beta_product, 0.975)) |> 
+  knitr::kable(digits = 4)
+```
+
+## Bootstrap Distribution of \(R^2\) Interpretation
+
+The bootstrap distribution of \(R^2\) is approximately bell-shaped with a slight left skew and is centered around 0.941. The distribution has a relatively narrow spread, suggesting that the estimates are consistent across the 5,000 bootstrap samples. The 95% bootstrap confidence interval for \(R^2\) is (0.9345, 0.9467), indicating that the model explains approximately 94% of the variation in maximum temperature.
+
+## Bootstrap distribution of the productof the regression coefficients Interpretation
+
+The bootstrap distribution of the product of the regression coefficients is also approximately bell-shaped with a slight left skew and is centered around −0.0058. The 95% bootstrap confidence interval for the coefficient product is (−0.0082, −0.0038). Since the confidence interval does not include zero and is entirely negative, the results suggest that the two regression coefficients have opposite signs.
+
